@@ -36,6 +36,10 @@ jobs:
         run: composer install --no-interaction --prefer-dist --no-progress
         working-directory: backend
 
+      - name: Generate application key
+        run: php artisan key:generate --force
+        working-directory: backend
+
       - name: Run tests
         run: php artisan test
         working-directory: backend
