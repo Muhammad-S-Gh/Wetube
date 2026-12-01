@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Video;
 
+use App\Enums\UploadStateEnum;
 use Illuminate\Console\Command;
 use App\Models\Video;
 use Illuminate\Support\Facades\Log;
@@ -30,7 +31,7 @@ class CleanupFailedVideos extends Command
     {
         $threshold = now()->subMinutes(60);
 
-        $videos = Video::where('processed', false)
+        $videos = Video::where('processed', UploadStateEnum::PROCESSING->value)
             ->where('created_at', '<', $threshold)
             ->get();
 

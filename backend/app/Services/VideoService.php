@@ -141,17 +141,16 @@ class VideoService
                 ->read($validated['image']->getRealPath())
                 ->resize(320, 180);
             $imageBinary = $resizedImage->encode()->toString();
-            Storage::disk('uploads_tmp')->put($imagePath, $imageBinary);
+            if (!Storage::disk('uploads_tmp')->put($imagePath, $imageBinary)) {
+                throw new \RuntimeException('Unable to store the uploaded thumbnail.');
+            }
 
             $videoPath = Str::uuid() . '.' . $validated['video']->getClientOriginalExtension();
-            Storage::disk('uploads_tmp')->putFileAs('', $validated['video'], $videoPath); // 1st param is dir under uploads_tmp
+            if (!Storage::disk('uploads_tmp')->putFileAs('', $validated['video'], $videoPath)) {
+                throw new \RuntimeException('Unable to store the uploaded video.');
+            }
 
-            $video = Video::create([
-                'user_id' => $validated['user_id'],
-                'title' => $validated['title'],
-                'description' => $description !== '' ? $description : null,
-                'processed' => UploadStateEnum::PROCESSING->value,
-            ]); // Creation of the $video is the moment the FFMPEG Flow get dispatched
+            $video = $this->createProcessingVideo($validated, $description);
 
             Prometheus::counter('uploads_accepted_total')->inc(['ffmpeg']);
 
@@ -205,18 +204,16 @@ class VideoService
 
         try {
             $imagePath = Str::uuid() . '.' . $validated['image']->getClientOriginalExtension();
-            Storage::disk('uploads_tmp')->putFileAs('', $validated['image'], $imagePath);
+            if (!Storage::disk('uploads_tmp')->putFileAs('', $validated['image'], $imagePath)) {
+                throw new \RuntimeException('Unable to store the uploaded thumbnail.');
+            }
 
             $videoPath = Str::uuid() . '.' . $validated['video']->getClientOriginalExtension();
-            Storage::disk('uploads_tmp')->putFileAs('', $validated['video'], $videoPath);
+            if (!Storage::disk('uploads_tmp')->putFileAs('', $validated['video'], $videoPath)) {
+                throw new \RuntimeException('Unable to store the uploaded video.');
+            }
 
-
-            $video = Video::create([
-                'user_id' => $validated['user_id'],
-                'title' => $validated['title'],
-                'description' => $description !== '' ? $description : null,
-                'processed' => UploadStateEnum::PROCESSING->value,
-            ]); // Creation of the $video is the moment the FFMPEG Flow get dispatched
+            $video = $this->createProcessingVideo($validated, $description);
 
             Prometheus::counter('uploads_accepted_total')->inc(['optimized']);
 
@@ -246,6 +243,28 @@ class VideoService
 
             throw $e;
         }
+    }
+
+    private function createProcessingVideo(array $validated, string $description): Video
+    {
+        return DB::transaction(function () use ($validated, $description): Video {
+            $user = User::query()
+                ->lockForUpdate()
+                ->findOrFail((int) $validated['user_id']);
+
+            if ($this->hasProcessingVideo($user)) {
+                throw ValidationException::withMessages([
+                    'video' => __('site.already_have_video_processing'),
+                ]);
+            }
+
+            return Video::create([
+                'user_id' => $user->id,
+                'title' => $validated['title'],
+                'description' => $description !== '' ? $description : null,
+                'processed' => UploadStateEnum::PROCESSING->value,
+            ]);
+        });
     }
 
     public function updateVideo(User $user, Video $video, array $validated): Video
