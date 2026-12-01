@@ -20,7 +20,7 @@ services:
     nginx:
         image: nginx:${NGINX_VERSION} # ready image
         ports:
-            - '8000:80' # Map localhost port 8000 to Container port 80
+            - '127.0.0.1:8000:80'
         volumes:
             - ./backend:/var/www
             - ./docker/nginx:/etc/nginx/conf.d # nginx config injection
@@ -39,6 +39,8 @@ services:
         restart: unless-stopped
         environment:
             MYSQL_DATABASE: ${MYSQL_DATABASE}
+            MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
+            MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
             MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
             MYSQL_EXPORTER_PASSWORD: ${MYSQL_EXPORTER_PASSWORD:?Set MYSQL_EXPORTER_PASSWORD in .env}
         ports:

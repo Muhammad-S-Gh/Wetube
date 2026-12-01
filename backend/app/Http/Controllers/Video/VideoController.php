@@ -131,8 +131,10 @@ class VideoController extends Controller
         return back()->with('success', __('site.video_deleted_successfully'));
     }
 
-    public function checkUploadStatus(Video $video)
+    public function checkUploadStatus(Request $request, Video $video)
     {
+        abort_unless($request->user()?->id === $video->user_id, 403);
+
         return response()->json([
             'processed' => $video->processed->value,
         ]);

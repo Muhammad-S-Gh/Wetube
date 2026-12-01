@@ -13,6 +13,10 @@ class K6TestUserSeeder extends Seeder
      */
     public function run(): void
     {
+        if (!app()->environment(['local', 'testing'])) {
+            throw new \RuntimeException('Load-test users can only be seeded in local or testing environments.');
+        }
+
         $password = '1234567890';
 
         for ($i = 1; $i <= 100; $i++) {
@@ -29,6 +33,6 @@ class K6TestUserSeeder extends Seeder
                     ]);
             }
         }
-        $this->command->info('100 test users created (or already existed) with password: ' . $password);
+        $this->command?->info('Load-test users created or already exist.');
     }
 }
