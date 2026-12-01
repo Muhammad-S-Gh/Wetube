@@ -95,9 +95,11 @@ return [
     */
 
     'metrics_route' => [
-        'enabled' => env('PROMETHEUS_METRICS_ROUTE_ENABLED', true),
+        'enabled' => env('PROMETHEUS_METRICS_ROUTE_ENABLED', env('APP_ENV', 'production') !== 'production'),
         'path' => env('PROMETHEUS_METRICS_PATH', '/metrics'),
-        'middleware' => env('PROMETHEUS_METRICS_MIDDLEWARE', []),
+        'middleware' => env('APP_ENV', 'production') === 'production'
+            ? [\Iamfarhad\Prometheus\Http\Middleware\AllowIps::class]
+            : env('PROMETHEUS_METRICS_MIDDLEWARE', []),
     ],
 
     /*
@@ -111,7 +113,9 @@ return [
     */
 
     'security' => [
-        'allowed_ips' => env('PROMETHEUS_ALLOWED_IPS') ? explode(',', env('PROMETHEUS_ALLOWED_IPS')) : [],
+        'allowed_ips' => env('PROMETHEUS_ALLOWED_IPS')
+            ? array_map('trim', explode(',', env('PROMETHEUS_ALLOWED_IPS')))
+            : ['127.0.0.1', '::1'],
     ],
 
     /*

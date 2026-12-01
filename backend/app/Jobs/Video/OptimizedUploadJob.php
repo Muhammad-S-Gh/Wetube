@@ -12,6 +12,7 @@ use App\Services\CloudinaryMediaService;
 use App\Services\ModerationService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
 use Cloudinary\Api\Upload\UploadApi;
 use Iamfarhad\Prometheus\Facades\Prometheus;
 use Intervention\Image\ImageManager;
@@ -20,7 +21,8 @@ use Throwable;
 class OptimizedUploadJob implements ShouldQueue
 {
     use Queueable;
-    public int $tries = 1;
+    public int $tries = 3;
+    public array $backoff = [30, 120];
     public int $timeout = 300;
     public bool $deleteWhenMissingModels = true;
 
@@ -81,6 +83,7 @@ class OptimizedUploadJob implements ShouldQueue
         $videoPublicId = null;
         $imagePublicId = null;
         $resizedImagePath = null;
+        $deleteTempFiles = false;
 
         try {
             $rawVideo = $cloudinary->uploadVideoFromPath($videoAbsolutePath, $this->videoId);
@@ -94,82 +97,89 @@ class OptimizedUploadJob implements ShouldQueue
 
             $durationSeconds = (float) $videoPayload['duration'];
 
-            $video->update([
-                'hours' => (string) floor($durationSeconds / 3600),
-                'minutes' => (string) floor(($durationSeconds / 60) % 60),
-                'seconds' => (string) ($durationSeconds % 60),
-                'longitudinal' => $videoPayload['height'] > $videoPayload['width'],
-                'quality' => (string) $videoPayload['height'],
-                'processed' => UploadStateEnum::COMPLETED,
-                'processing_token' => null,
-            ]);
+            $completed = DB::transaction(function () use ($videoPayload, $imagePayload, $durationSeconds): bool {
+                $video = Video::query()->lockForUpdate()->find($this->videoId);
 
-            $duration = now()->diffInSeconds($video->created_at);
-            Prometheus::histogram('upload_duration_seconds')
-                ->observe(
-                    $duration,
-                    [
-                        'optimized',
-                    ]
-                );
+                if (!$video || $video->processed !== UploadStateEnum::PROCESSING) {
+                    return false;
+                }
 
-            Prometheus::counter('uploads_completed_total')
-                ->inc(['optimized']);
+                Media::create([
+                    'mediable_type' => Video::class,
+                    'mediable_id' => $video->id,
+                    'disk' => config('filesystems.disks.cloudinary.driver'),
+                    'path' => $videoPayload['secure_url'],
+                    'public_id' => $videoPayload['public_id'],
+                    'resource_type' => $videoPayload['resource_type'],
+                    'format' => $videoPayload['format'],
+                    'quality' => (string) $videoPayload['height'],
+                    'cloud_response' => json_encode($videoPayload['raw']),
+                ]);
 
-            Media::create([
-                'mediable_type' => Video::class,
-                'mediable_id' => $video->id,
-                'disk' => config('filesystems.disks.cloudinary.driver'),
-                'path' => $videoPayload['secure_url'],
-                'public_id' => $videoPayload['public_id'],
-                'resource_type' => $videoPayload['resource_type'],
-                'format' => $videoPayload['format'],
-                'quality' => (string) $videoPayload['height'],
-                'cloud_response' => json_encode($videoPayload['raw']),
-            ]);
+                Media::create([
+                    'mediable_type' => Video::class,
+                    'mediable_id' => $video->id,
+                    'disk' => config('filesystems.disks.cloudinary.driver'),
+                    'path' => $imagePayload['secure_url'],
+                    'public_id' => $imagePayload['public_id'],
+                    'resource_type' => $imagePayload['resource_type'],
+                    'format' => $imagePayload['format'],
+                    'quality' => $imagePayload['width'] . 'x' . $imagePayload['height'],
+                    'cloud_response' => json_encode($imagePayload['raw']),
+                ]);
 
-            Media::create([
-                'mediable_type' => Video::class,
-                'mediable_id' => $video->id,
-                'disk' => config('filesystems.disks.cloudinary.driver'),
-                'path' => $imagePayload['secure_url'],
-                'public_id' => $imagePayload['public_id'],
-                'resource_type' => $imagePayload['resource_type'],
-                'format' => $imagePayload['format'],
-                'quality' => $imagePayload['width'] . 'x' . $imagePayload['height'],
-                'cloud_response' => json_encode($imagePayload['raw']),
-            ]);
-
-            Notification::create([
-                'user_id' => $video->user_id,
-                'notification' => 'site.notification_video_upload_completed',
-                'success' => true,
-            ]);
-        } catch (Throwable $e) {
-            $this->cleanupCloudinaryAssets($videoPublicId, $imagePublicId);
-
-            if ($video->processed === UploadStateEnum::PROCESSING) {
                 $video->update([
-                    'processed' => UploadStateEnum::FAILED->value,
+                    'hours' => (string) floor($durationSeconds / 3600),
+                    'minutes' => (string) floor(($durationSeconds / 60) % 60),
+                    'seconds' => (string) ($durationSeconds % 60),
+                    'longitudinal' => $videoPayload['height'] > $videoPayload['width'],
+                    'quality' => (string) $videoPayload['height'],
+                    'processed' => UploadStateEnum::COMPLETED,
                     'processing_token' => null,
                 ]);
 
                 Notification::create([
                     'user_id' => $video->user_id,
-                    'notification' => 'site.notification_video_upload_failed',
-                    'success' => false,
+                    'notification' => 'site.notification_video_upload_completed',
+                    'success' => true,
                 ]);
 
-                Prometheus::counter('uploads_failed_total')->inc(['optimized']);
+                return true;
+            });
 
-                Log::error('Optimized Cloudinary upload failed', [
+            if (!$completed) {
+                $this->cleanupCloudinaryAssets($videoPublicId, $imagePublicId);
+                $deleteTempFiles = true;
+
+                return;
+            }
+
+            $deleteTempFiles = true;
+
+            try {
+                Prometheus::histogram('upload_duration_seconds')
+                    ->observe(now()->diffInSeconds($video->created_at), ['optimized']);
+                Prometheus::counter('uploads_completed_total')->inc(['optimized']);
+            } catch (Throwable $e) {
+                Log::warning('Failed to record optimized upload metrics', [
                     'video_id' => $this->videoId,
                     'error' => $e->getMessage(),
                 ]);
             }
+        } catch (Throwable $e) {
+            $this->cleanupCloudinaryAssets($videoPublicId, $imagePublicId);
+            Log::error('Optimized Cloudinary upload attempt failed; allowing the queue to retry', [
+                'video_id' => $this->videoId,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw $e;
         } finally {
             $this->deleteLocalFile($resizedImagePath);
-            $this->deleteTempFiles();
+
+            if ($deleteTempFiles) {
+                $this->deleteTempFiles();
+            }
         }
     }
 

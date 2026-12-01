@@ -2,7 +2,7 @@
 
 **A Laravel video platform built to explore asynchronous media processing, queue-backed workloads, and measurable backend performance.**
 
-Laravel 12 · PHP 8.2+ · MySQL · Redis · FFmpeg · Cloudinary · Docker Compose · k6 · InfluxDB · Prometheus · Grafana
+Laravel 12 · PHP 8.2+ (PHP 8.3+ for Pest 4 tests) · MySQL · Redis · FFmpeg · Cloudinary · Docker Compose · k6 · InfluxDB · Prometheus · Grafana
 
 ## Overview
 
@@ -103,7 +103,7 @@ The legacy batch ran from the first video record created at **14:49:00** to the 
 
 ## Technology stack
 
-- **Backend:** Laravel 12, PHP 8.2+
+- **Backend:** Laravel 12, PHP 8.2+ (PHP 8.3+ for the locked Pest 4 development dependencies)
 - **UI:** Livewire, Tailwind CSS, Vite
 - **Data and jobs:** MySQL, Redis
 - **Media:** FFmpeg, Cloudinary
@@ -146,6 +146,7 @@ Wetube/
 ### Prerequisites
 
 - Docker Engine and Docker Compose
+- Node.js 22+ and npm (to build the frontend assets)
 - A Cloudinary account and upload presets for the media used by the app
 - A Hugging Face API token with available inference credits if you want to run AI moderation
 
@@ -158,17 +159,17 @@ cp .env.example .env
 cp backend/.env.example backend/.env
 ```
 
-Update the root `.env` with local Docker settings and passwords. In `backend/.env`, configure at least:
+Update the root `.env` with local Docker settings and unique passwords. Set `MYSQL_USER=wetube_app` and `MYSQL_PASSWORD` to a generated value. In `backend/.env`, configure at least:
 
 - `APP_URL=http://localhost:8000`
-- Database connection using `DB_HOST=db`, `DB_DATABASE=wetube_db`, and credentials matching the MySQL configuration in the root `.env` (the provided Compose setup uses the configured MySQL root credentials unless you add a dedicated application user)
+- Database connection using `DB_HOST=db`, `DB_DATABASE=wetube_db`, `DB_USERNAME=wetube_app`, and `DB_PASSWORD` matching `MYSQL_PASSWORD` in the root `.env`
 - `REDIS_PASSWORD` matching the root `.env`
 - Cloudinary account credentials, upload presets, and destination folders
 - Hugging Face credentials if AI moderation is enabled
 
-The root `.env.example` leaves `MYSQL_ROOT_PASSWORD`, `MYSQL_EXPORTER_PASSWORD`, `REDIS_PASSWORD`, and `GRAFANA_PASSWORD` blank. Before starting Compose, set each to a different strong random value, for example by running `openssl rand -hex 32` separately for each value. Copy `REDIS_PASSWORD` into `backend/.env` as well. Do not use shared or example passwords.
+The root `.env.example` leaves `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, `MYSQL_EXPORTER_PASSWORD`, `REDIS_PASSWORD`, and `GRAFANA_PASSWORD` blank. Before starting Compose, set each to a different strong random value, for example by running `openssl rand -hex 32` separately for each value. Copy `MYSQL_PASSWORD` and `REDIS_PASSWORD` into `backend/.env` as well. Do not use shared or example passwords.
 
-The MySQL exporter uses a dedicated account with only `PROCESS`, `REPLICATION CLIENT`, and `SELECT` privileges. Compose creates it automatically when MySQL initializes a new data volume. If you already have a MySQL volume, create that account before starting the exporter; the init script does not run against existing volumes.
+Compose creates the application account with access only to `wetube_db` and a separate exporter account with only `PROCESS`, `REPLICATION CLIENT`, and `SELECT` privileges when MySQL initializes a new data volume. If you already have a MySQL volume, create both accounts and grant the same privileges before starting the application/exporter; MySQL init scripts do not run against existing volumes.
 
 Generate the Laravel application key after the containers are built. For a local demonstration only, if Hugging Face inference is unavailable, you may set `HUGGING_FACE_MODERATION_ENABLED=false`; this bypasses that integration and should be clearly disclosed in any benchmark.
 
@@ -178,6 +179,8 @@ Do not use example passwords or development settings in a public deployment.
 
 ```bash
 docker compose up -d --build
+docker compose exec app composer install
+cd backend && npm ci && npm run build && cd ..
 docker compose exec app php artisan key:generate
 docker compose exec app php artisan migrate
 ```
@@ -198,7 +201,7 @@ MySQL, Redis, Prometheus, Grafana, and InfluxDB host ports bind to `127.0.0.1`. 
 
 ## Run the upload tests
 
-Seed the test accounts once:
+For local load testing only, seed the dedicated test accounts once (the seeder refuses to run outside local/testing environments):
 
 ```bash
 docker compose exec app php artisan db:seed --class=K6TestUserSeeder
@@ -240,11 +243,13 @@ To review a test, choose a Grafana time range that covers the run. Use the k6 da
 
 ## Backend tests
 
-Run the Laravel test suite with:
+The suite uses in-memory SQLite and does not require MySQL, Redis, Cloudinary, moderation APIs, or other external services. Use in-memory Prometheus storage during tests:
 
 ```bash
-docker compose exec app php artisan test
+docker compose exec -e PROMETHEUS_STORAGE_DRIVER=memory app php artisan test
 ```
+
+The GitHub Actions workflow runs the same Laravel test command after installing the locked Composer dependencies and building the Vite assets.
 
 ## Security notes
 
@@ -252,6 +257,7 @@ docker compose exec app php artisan test
 - Use the supplied `.env.example` files only as configuration templates; never put real API tokens, SMTP passwords, or Cloudinary secrets in them.
 - Rotate credentials immediately if they were exposed in chat, logs, screenshots, or commits.
 - Disable or configure external integrations deliberately; an integration bypass changes what a benchmark actually covers.
+- The Prometheus `/metrics` route is enabled for local development and disabled by default when `APP_ENV=production`. If enabled in production, it is IP-restricted; set `PROMETHEUS_ALLOWED_IPS` to the trusted scraper addresses or CIDR ranges.
 
 ## Project purpose
 
