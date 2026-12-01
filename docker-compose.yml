@@ -39,11 +39,13 @@ services:
         restart: unless-stopped
         environment:
             MYSQL_DATABASE: ${MYSQL_DATABASE}
-            MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+            MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+            MYSQL_EXPORTER_PASSWORD: ${MYSQL_EXPORTER_PASSWORD:?Set MYSQL_EXPORTER_PASSWORD in .env}
         ports:
-            - '3306:3306'
+            - '127.0.0.1:3306:3306'
         volumes:
             - db_data:/var/lib/mysql # persist data
+            - ./docker/mysql-exporter/create-user.sh:/docker-entrypoint-initdb.d/10-create-exporter-user.sh:ro
         networks:
             - wetube
 
@@ -51,11 +53,11 @@ services:
         image: redis:${REDIS_VERSION}
         restart: unless-stopped
         ports:
-            - '6379:6379'
+            - '127.0.0.1:6379:6379'
         volumes:
             - redis_data:/data
             - ./docker/redis/redis.conf:/usr/local/etc/redis/redis.conf
-        command: redis-server /usr/local/etc/redis/redis.conf
+        command: redis-server /usr/local/etc/redis/redis.conf --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
         networks:
             - wetube
 
@@ -98,7 +100,7 @@ services:
         image: prom/prometheus:${PROMETHEUS_VERSION}
         container_name: prometheus
         ports:
-            - '9090:9090'
+            - '127.0.0.1:9090:9090'
         volumes:
             - ./docker/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
             - prometheus_data:/prometheus
@@ -113,14 +115,14 @@ services:
         image: grafana/grafana:${GRAFANA_VERSION}
         container_name: grafana
         ports:
-            - '3000:3000'
+            - '127.0.0.1:3000:3000'
         volumes:
             - grafana_data:/var/lib/grafana
             - ./docker/grafana/provisioning:/etc/grafana/provisioning
             - ./docker/grafana/dashboards:/var/lib/grafana/dashboards
         environment:
             GF_SECURITY_ADMIN_USER: ${GRAFANA_USER}
-            GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD}
+            GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Set GRAFANA_PASSWORD in .env}
         depends_on:
             - prometheus
         networks:
@@ -145,7 +147,7 @@ services:
     influxdb:
         image: influxdb:${INFLUXDB_VERSION}
         ports:
-            - ${INFLUXDB_PORT}:${INFLUXDB_PORT}
+            - '127.0.0.1:${INFLUXDB_PORT}:${INFLUXDB_PORT}'
         environment:
             INFLUXDB_DB: ${INFLUXDB_DB}
             INFLUXDB_HTTP_AUTH_ENABLED: 'false'
@@ -157,8 +159,6 @@ services:
     cadvisor:
         image: gcr.io/cadvisor/cadvisor:${CADVISOR_VERSION}
         container_name: cadvisor
-        ports:
-            - '8080:8080'
         volumes:
             - /:/rootfs:ro
             - /var/run:/var/run:ro
@@ -174,12 +174,8 @@ services:
     mysql-exporter:
         image: prom/mysqld-exporter:${MYSQL_EXPORTER_VERSION}
         container_name: mysql-exporter
-        ports:
-            - '9104:9104'
-        volumes:
-            - ./docker/mysql-exporter/.my.cnf:/etc/.my.cnf:ro
-        command:
-            - '--config.my-cnf=/etc/.my.cnf'
+        environment:
+            DATA_SOURCE_NAME: 'exporter:${MYSQL_EXPORTER_PASSWORD:?Set MYSQL_EXPORTER_PASSWORD in .env}@(db:3306)/'
         depends_on:
             - db
         networks:
@@ -188,10 +184,9 @@ services:
     redis-exporter:
         image: oliver006/redis_exporter:${REDIS_EXPORTER_VERSION}
         container_name: redis-exporter
-        ports:
-            - '9121:9121'
         environment:
             REDIS_ADDR: redis://redis:6379
+            REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
         depends_on:
             - redis
         networks:
