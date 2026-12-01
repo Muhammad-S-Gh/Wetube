@@ -44,6 +44,18 @@ jobs:
         run: php artisan key:generate --force
         working-directory: backend
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Build frontend assets
+        run: |
+          npm ci
+          npm run build
+        working-directory: backend
+
       - name: Run tests
         run: php artisan test
         working-directory: backend
