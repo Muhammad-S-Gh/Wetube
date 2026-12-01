@@ -162,8 +162,13 @@ Update the root `.env` with local Docker settings and passwords. In `backend/.en
 
 - `APP_URL=http://localhost:8000`
 - Database connection using `DB_HOST=db`, `DB_DATABASE=wetube_db`, and credentials matching the MySQL configuration in the root `.env` (the provided Compose setup uses the configured MySQL root credentials unless you add a dedicated application user)
+- `REDIS_PASSWORD` matching the root `.env`
 - Cloudinary account credentials, upload presets, and destination folders
 - Hugging Face credentials if AI moderation is enabled
+
+The root `.env.example` leaves `MYSQL_ROOT_PASSWORD`, `MYSQL_EXPORTER_PASSWORD`, `REDIS_PASSWORD`, and `GRAFANA_PASSWORD` blank. Before starting Compose, set each to a different strong random value, for example by running `openssl rand -hex 32` separately for each value. Copy `REDIS_PASSWORD` into `backend/.env` as well. Do not use shared or example passwords.
+
+The MySQL exporter uses a dedicated account with only `PROCESS`, `REPLICATION CLIENT`, and `SELECT` privileges. Compose creates it automatically when MySQL initializes a new data volume. If you already have a MySQL volume, create that account before starting the exporter; the init script does not run against existing volumes.
 
 Generate the Laravel application key after the containers are built. For a local demonstration only, if Hugging Face inference is unavailable, you may set `HUGGING_FACE_MODERATION_ENABLED=false`; this bypasses that integration and should be clearly disclosed in any benchmark.
 
@@ -188,6 +193,8 @@ Useful local endpoints:
 | Prometheus | [http://localhost:9090](http://localhost:9090) |
 
 Grafana credentials are configured by the root environment variables. Change local defaults before sharing the environment with anyone else.
+
+MySQL, Redis, Prometheus, Grafana, and InfluxDB host ports bind to `127.0.0.1`. cAdvisor and exporter endpoints are internal to the Compose network; the application and monitoring containers continue to communicate through Compose service names.
 
 ## Run the upload tests
 
